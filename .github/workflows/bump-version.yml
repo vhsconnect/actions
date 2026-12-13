@@ -1,0 +1,68 @@
+name: Bump patch version
+
+on:
+  workflow_call:
+    inputs:
+      version_files:
+        description: "Space-separated files containing the semver to bump (first match wins)"
+        required: true
+        type: string
+      bot_login:
+        description: "Git author used for bump commits; also skips runs triggered by our own bumps"
+        required: false
+        type: string
+        default: "bump-bot[bot]"
+    secrets:
+      BUMP_APP_ID:
+        required: true
+      BUMP_APP_KEY:
+        required: true
+
+jobs:
+  bump-patch:
+    runs-on: ubuntu-latest
+    # serialize bumps so two quick merges can't race on push;
+    # never cancel mid-bump or the version file is left half-bumped
+    concurrency:
+      group: bump-${{ github.repository }}
+      cancel-in-progress: false
+    # the bot's own push carries [skip ci] so GitHub skips workflows for
+    # it already; this actor check is belt-and-suspenders against a
+    # hand-edited commit message dropping the marker
+    if: github.event.head_commit.author.name != inputs.bot_login
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Bump patch version
+        env:
+          VERSION_FILES: ${{ inputs.version_files }}
+        run: |
+          set -euo pipefail
+          version=$(grep -hoE '[0-9]+\.[0-9]+\.[0-9]+' $VERSION_FILES | head -1)
+          if [ -z "$version" ]; then
+            echo "::error::no semver found in: $VERSION_FILES"
+            exit 1
+          fi
+          IFS='.' read -r major minor patch <<< "$version"
+          new_version="$major.$minor.$((patch + 1))"
+          esc=${version//./\\.}
+          for f in $VERSION_FILES; do
+            sed -i "0,/$esc/s/$esc/$new_version/" "$f"
+          done
+          echo "new_version=$new_version" >> "$GITHUB_ENV"
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "${{ inputs.bot_login }}"
+          git config user.email "${{ inputs.bot_login }}@users.noreply.github.com"
+          git commit -am "chore: bump patch version to ${{ env.new_version }} [skip ci]"
+          git push

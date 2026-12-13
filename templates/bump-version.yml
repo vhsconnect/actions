@@ -1,0 +1,15 @@
+# Caller template: copy to <repo>/.github/workflows/bump-version.yml
+# and set version_files to the files holding the repo's semver.
+
+name: Bump patch version
+
+on:
+  push:
+    branches: [master]
+
+jobs:
+  bump-patch:
+    uses: vhsconnect/actions/.github/workflows/bump-version.yml@v1
+    with:
+      version_files: "fnl/codeboomer/version.fnl lua/codeboomer/version.lua"
+    secrets: inherit
